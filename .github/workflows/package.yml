@@ -32,7 +32,12 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-26
+    # macos-latest currently resolves to macOS 26 + Xcode 26.x (same as the
+    # former macos-26 label) but lives in the plentiful public pool, so it does
+    # not sit queued until GitHub cancels the run. The former macos-26 exact
+    # label never got a runner on the free tier (data-seed was cancelled for
+    # this reason).
+    runs-on: macos-latest
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
