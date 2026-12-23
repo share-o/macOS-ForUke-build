@@ -26,9 +26,10 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: package-${{ github.ref }}
-  cancel-in-progress: true
+# Note: no concurrency group. macOS runner on the free tier queues for a long
+# time and GitHub cancels runs after ~15 min of queuing. Letting several runs
+# queue in parallel raises the chance one grabs a runner before cancellation;
+# the first to finish publishes its artifacts, later ones are harmless dupes.
 
 jobs:
   package:
