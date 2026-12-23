@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.uke.sep-sync</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/local/bin/uke-sep-tool</string>
+        <string>sync-od</string>
+    </array>
+    <key>ProcessType</key>
+    <string>Interactive</string>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>WatchPaths</key>
+    <array>
+        <string>/var/db/dslocal/nodes/Default/users</string>
+    </array>
+    <key>ThrottleInterval</key>
+    <integer>2</integer>
+    <key>StandardOutPath</key>
+    <string>/var/log/uke_sep_sync.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/uke_sep_sync.log</string>
+</dict>
+</plist>

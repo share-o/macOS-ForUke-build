@@ -1,0 +1,75 @@
+# Optional 16 KB virtual-address alignment for non-fixed userland
+# VM_FLAGS_ANYWHERE mappings on 4 KB hardware-page ARM64 platforms (SM7675 / uke).
+#
+# Hardware MMU page size stays 4 KB (0x1000). Aligning the virtual start
+# address of >=16 KB userland non-fixed mappings to 0x4000 costs 0 extra
+# physical RAM and satisfies Apple-Silicon-compiled Chromium/CEF/Electron
+# 16 KB alignment assertions (tst x0, #0x3fff) without patching app binaries.
+#
+# Safety gate:
+#   Disabled by default (vm-align-16k=0). Enable via boot-arg `vm-align-16k=1`.
+#   Never touches kernel_pmap, never touches VM_FLAGS_FIXED / dyld shared cache
+#   fixed offsets, and never touches sub-16 KB allocations.
+
+diff --git a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
+--- a/osfmk/vm/vm_map.c
++++ b/osfmk/vm/vm_map.c
+@@ -2641,6 +2641,11 @@
+ 	return range;
+ }
+ 
++#if defined(__arm64__) && !defined(__ARM_16K_PG__)
++/* uke: opt-in 16 KB virtual alignment for >=16 KB userland VM_FLAGS_ANYWHERE mappings */
++TUNABLE(uint32_t, uke_vm_align_16k, "vm-align-16k", 0);
++#endif
++
+ kern_return_t
+ vm_map_locate_space_anywhere(
+ 	vm_map_t                map,
+@@ -2695,6 +2700,14 @@
+ 		return KERN_NO_SPACE;
+ 	}
+ 
++#if defined(__arm64__) && !defined(__ARM_16K_PG__)
++	if (uke_vm_align_16k && PAGE_SHIFT == 12 &&
++	    map->pmap != NULL && map->pmap != kernel_pmap &&
++	    size >= 0x4000ULL && (mask & 0x3fffULL) != 0x3fffULL) {
++		mask |= 0x3fffULL;
++	}
++#endif
++
+ 	/*
+ 	 * Validate range_id from flags and get associated range
+ 	 */
+diff --git a/osfmk/vm/vm_map_store.c b/osfmk/vm/vm_map_store.c
+--- a/osfmk/vm/vm_map_store.c
++++ b/osfmk/vm/vm_map_store.c
+@@ -1650,6 +1650,7 @@
+ 	vm_map_t                map,
+ 	struct mach_vm_range    range,
+ 	vm_map_size_t           size,
++	vm_map_offset_t         mask,
+ 	vm_map_store_rsv_t     *rsv)
+ {
+ 	vm_map_size_t total_size = range.max_address - range.min_address;
+@@ -1666,7 +1667,10 @@
+ 
+ 		address = vm_map_trunc_page(range.min_address +
+ 		    (early_random() % (total_size - size)),
+-		    VM_MAP_PAGE_MASK(map));
++		    mask);
++		if (address < range.min_address) {
++			continue;
++		}
+ 
+ 		slot = vm_map_store_lookup(map, address);
+ 		if (vms_slot_is_null(slot) && address + size <= vms_end(slot)) {
+@@ -1693,7 +1697,7 @@
+ 	mask |= VM_MAP_PAGE_MASK(map);
+ 
+ 	if (!map->disable_vmentry_reuse && vmk_flags.vmf_random_addr) {
+-		return vm_map_store_find_space_random(map, range, size, rsv);
++		return vm_map_store_find_space_random(map, range, size, mask, rsv);
+ 	}
+ 
+ 	if (vmk_flags.vmkf_last_free) {

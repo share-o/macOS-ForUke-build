@@ -1,0 +1,56 @@
+name: Build macOS 27.3 Bluetooth Helpers (BlueTool + QcaBTType0.dylib)
+
+on:
+  push:
+    branches: [bluetooth-on-macos]
+    paths: ['.github/workflows/build-macos27-bt-helpers.yml']
+  workflow_dispatch:
+    inputs:
+      qca_bt_repo:
+        description: QcaBluetooth repo
+        default: Allenwdk/QcaBluetooth
+        required: true
+      qca_bt_ref:
+        description: QcaBluetooth ref/commit
+        default: a84d7d3117af0e8d723ce7350d247fbec3939a25
+        required: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Select Xcode
+        run: |
+          for x in /Applications/Xcode_16*.app /Applications/Xcode.app; do
+            if [ -d "$x/Contents/Developer" ]; then
+              sudo xcode-select -s "$x/Contents/Developer"
+              break
+            fi
+          done
+          xcodebuild -version
+          xcrun --sdk macosx --show-sdk-path
+
+      - name: Clone QcaBluetooth
+        run: |
+          git clone "https://github.com/${{ inputs.qca_bt_repo || 'Allenwdk/QcaBluetooth' }}.git" qca-bt
+          git -C qca-bt checkout "${{ inputs.qca_bt_ref || 'a84d7d3117af0e8d723ce7350d247fbec3939a25' }}"
+
+      - name: Build signed BlueTool and QcaBTType0.dylib for macOS 27.3
+        run: |
+          mkdir -p out
+          python3 qca-bt/tools/build-bluetool.py --output out --os macos27
+          python3 qca-bt/tools/build-type0.py --output out --os macos27
+          ls -la out/
+          cat out/report.json
+          cat out/type0-report.json
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos27-bt-helpers
+          path: |
+            out/BlueTool
+            out/QcaBTType0.dylib
+            out/com.apple.BlueTool.plist
+            out/report.json
+            out/type0-report.json

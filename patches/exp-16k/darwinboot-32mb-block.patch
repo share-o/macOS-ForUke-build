@@ -1,0 +1,19 @@
+# Align DarwinBoot physical window and base congruence to 32 MiB (16 KiB L2 block size)
+# while remaining 100% compatible with 4 KiB (2 MiB L2 block) kernels.
+#
+# Resolves Self-Audit Bomb 1:
+#   Kernel.Base = 0xfffffff007004000 -> mod 32 MiB = 0x1004000.
+#   16 KiB XNU start.s & arm_vm_init.c:1422 require Address % 32 MiB == Kernel.Base % 32 MiB.
+
+diff --git a/DarwinBootPkg/Driver/DarwinBoot.c b/DarwinBootPkg/Driver/DarwinBoot.c
+--- a/DarwinBootPkg/Driver/DarwinBoot.c
++++ b/DarwinBootPkg/Driver/DarwinBoot.c
+@@ -24,7 +24,7 @@
+ #include "Lzma/DarwinBootLzma.h"
+ 
+ #define WINDOW_SIZE        SIZE_256MB
+-#define BLOCK_SIZE         SIZE_2MB
++#define BLOCK_SIZE         SIZE_32MB
+ // The largest kernel file read: the default window. A macOS kernel collection is about 137 MiB; the window check
+ // below still bounds the kernel with everything placed after it.
+ #define KERNEL_LIMIT       SIZE_256MB

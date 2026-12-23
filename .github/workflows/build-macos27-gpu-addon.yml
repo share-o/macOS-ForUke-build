@@ -1,0 +1,318 @@
+name: build-macos27-gpu-addon
+
+# Build the macOS 27.3 (26C5035r) NativeAdrenoMetal bundle (UniXNU/AdrenoMetal@main +
+# UniXNU/metal2vulkan + Mesa Turnip darwin-kmd patched for Adreno 732 0x43030b00),
+# macOS apfs_boot_util shim, unixnu-absentd stand-in, and desktop addon files on
+# macOS 26 (Xcode 26.6) from UniXNU/UniXNU@main.
+# Dispatch or push to addon-ci-* so ci-* kernel pushes stay isolated.
+
+on:
+  push:
+    branches:
+      - 'addon-ci-*'
+  workflow_dispatch:
+    inputs:
+      core_commit:
+        description: 'UniXNU commit (main)'
+        required: true
+        default: '0251c95b021d5bc023f388b63a5d9549106a6e99'
+      metal_repo:
+        description: 'AdrenoMetal git URL'
+        required: true
+        default: 'https://github.com/Allenwdk/AdrenoMetal.git'
+      metal_commit:
+        description: 'AdrenoMetal commit'
+        required: true
+        default: '68c292a533f10e10342b73b18da6a78baa68b244'
+      adreno_repo:
+        description: 'Adreno740/Adreno735 git URL'
+        required: true
+        default: 'https://github.com/Allenwdk/Adreno735.git'
+      adreno_commit:
+        description: 'Adreno740/Adreno735 commit'
+        required: true
+        default: '712b83d4af7cbcac6b3f82f3da302720f91099c2'
+      runner:
+        description: 'GitHub Actions macOS runner label (macos-15 or macos-26)'
+        required: true
+        default: 'macos-15'
+      xcode:
+        description: 'Xcode version on runner (e.g. 16.4 or 26.6; falls back to newest installed)'
+        required: true
+        default: '16.4'
+
+permissions:
+  contents: read
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  HOMEBREW_NO_ENV_HINTS: 1
+
+jobs:
+  addon:
+    runs-on: ${{ inputs.runner || 'macos-15' }}
+    timeout-minutes: 90
+
+    steps:
+      - name: Diagnose runner environment
+        run: |
+          set -x
+          REQ="/Applications/Xcode_${{ inputs.xcode || '16.4' }}.app/Contents/Developer"
+          if [ -d "$REQ" ]; then
+            DEV="$REQ"
+          else
+            LATEST="$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)"
+            [ -n "$LATEST" ] && DEV="$LATEST/Contents/Developer" || DEV="$(xcode-select -p)"
+          fi
+          echo "DEVELOPER_DIR=$DEV" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$DEV"
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcode-select -p
+          xcrun --sdk macosx --show-sdk-path
+
+      - name: Check out UniXNU at pinned main commit
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: ${{ inputs.core_commit || '0251c95b021d5bc023f388b63a5d9549106a6e99' }}
+          path: UniXNU
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Init Adreno740, AdrenoMetal (main), and AdrenoPM4 submodules
+        working-directory: UniXNU
+        run: |
+          set -x
+          git submodule update --init --depth 1 drivers/Adreno740 drivers/AdrenoMetal drivers/GopFramebuffer kits/AdrenoPM4
+          git -C drivers/Adreno740 fetch --depth 1 "${{ inputs.adreno_repo || 'https://github.com/Allenwdk/Adreno735.git' }}" "${{ inputs.adreno_commit || '712b83d4af7cbcac6b3f82f3da302720f91099c2' }}"
+          git -C drivers/Adreno740 checkout --detach FETCH_HEAD
+          git -C drivers/AdrenoMetal fetch --depth 1 "${{ inputs.metal_repo || 'https://github.com/Allenwdk/AdrenoMetal.git' }}" "${{ inputs.metal_commit || '68c292a533f10e10342b73b18da6a78baa68b244' }}"
+          git -C drivers/AdrenoMetal checkout --detach FETCH_HEAD
+          git -C drivers/Adreno740 rev-parse HEAD
+          git -C drivers/AdrenoMetal rev-parse HEAD
+          git -C kits/AdrenoPM4 rev-parse HEAD
+
+      - name: Install build dependencies (LLVM, glslang, shaderc/spirv-tools, bison, flex, ninja)
+        run: |
+          set -x
+          for attempt in 1 2 3; do
+            if brew install llvm glslang shaderc spirv-tools bison flex ninja pkg-config; then break; fi
+            echo "::warning::brew install attempt $attempt failed; retrying"
+            brew update --quiet || true
+            sleep $((attempt * 10))
+          done
+          echo "$(brew --prefix llvm)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix flex)/bin" >> "$GITHUB_PATH"
+          mkdir -p UniXNU/.cache/mesa-tools/bin
+          ln -sf "$(brew --prefix bison)/bin/bison" UniXNU/.cache/mesa-tools/bin/bison
+          UniXNU/.cache/mesa-tools/bin/bison --version | head -n 2
+
+      - name: Install Rust 1.98.0 with rust-src
+        run: |
+          set -x
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.98.0 --profile minimal --component rust-src
+          else
+            rustup self update || true
+            rustup toolchain install 1.98.0 --profile minimal --component rust-src
+          fi
+          if [ -d "$HOME/.cargo/bin" ]; then
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          if command -v brew >/dev/null 2>&1 && brew --prefix rustup >/dev/null 2>&1; then
+            RUSTUP_BIN="$(brew --prefix rustup)/bin"
+            echo "$RUSTUP_BIN" >> "$GITHUB_PATH"
+            export PATH="$RUSTUP_BIN:$PATH"
+          fi
+          which rustup cargo rustc
+          cargo +1.98.0 --version
+          rustc +1.98.0 --version
+          which llvm-as llvm-objcopy glslc spirv-val glslangValidator ninja pkg-config python3
+          python3 --version
+
+      - name: Cache Mesa venv and Cargo crates
+        uses: actions/cache@v4
+        with:
+          path: |
+            UniXNU/.cache/mesa-venv
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: macos27-gpu-addon-v2-${{ runner.arch }}-${{ inputs.core_commit || '0251c95b021d5bc023f388b63a5d9549106a6e99' }}-${{ inputs.metal_commit || 'a4f768f65f08cd7c1b1e33588a1d600774641049' }}
+
+      - name: Prepare Mesa checkout and record Adreno 732 (0x43030b00) patch
+        working-directory: UniXNU
+        run: |
+          python3 - <<'PY'
+          import difflib
+          import importlib.util
+          import json
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+
+          sys.path.insert(0, 'scripts')
+          from mesa_patch_identity import validate_recorded_patches
+
+          spec = importlib.util.spec_from_file_location('build_boot_runtime', 'scripts/build-boot-runtime.py')
+          bbr = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(bbr)
+
+          inputs_path = Path('scripts/data/adreno-compiler-inputs.json')
+          pins = json.loads(inputs_path.read_text())
+          mesa = Path('.cache/mesa-work')
+          if mesa.exists():
+              shutil.rmtree(mesa)
+          bbr.checkout(mesa, pins['mesa'])
+          for patch in pins['patches']:
+              subprocess.run(['git', '-C', str(mesa), 'apply', str(Path(patch).resolve())], check=True)
+
+          fd_dev = (mesa / 'src/freedreno/common/freedreno_devices.py').read_text()
+          if '0x43030b00' not in fd_dev.lower():
+              raise SystemExit('0x43030b00 (Adreno 732) absent from pinned Mesa freedreno_devices.py!')
+          print('Verified 0x43030b00 present in freedreno_devices.py')
+
+          rel = 'src/freedreno/vulkan/tu_knl_darwin.cc'
+          target = mesa / rel
+          old = target.read_text()
+          anchor = '   if (info->chip_id == 0x43050a01)\n      device->dev_id.gpu_id = 740;\n'
+          assert anchor in old, f'{rel} anchor not found after applying recorded patches'
+          replacement = (
+              '   if (info->chip_id == 0x43050a01)\n'
+              '      device->dev_id.gpu_id = 740;\n'
+              '   else if (info->chip_id == 0x43030b00)\n'
+              '      device->dev_id.gpu_id = 735;\n'
+          )
+          new = old.replace(anchor, replacement, 1)
+          diff_lines = list(difflib.unified_diff(
+              old.splitlines(keepends=True),
+              new.splitlines(keepends=True),
+              fromfile='a/' + rel,
+              tofile='b/' + rel,
+              n=3,
+          ))
+          patch_rel = 'patches/mesa/turnip-uke-a732-chip-id.patch'
+          patch_file = Path(patch_rel)
+          patch_file.write_text(f'diff --git a/{rel} b/{rel}\n' + ''.join(diff_lines))
+          subprocess.run(['git', '-C', str(mesa), 'apply', str(patch_file.resolve())], check=True)
+
+          pins['patches'].append(patch_rel)
+          inputs_path.write_text(json.dumps(pins, indent=2) + '\n')
+          validate_recorded_patches(Path('.').resolve(), mesa.resolve(), pins)
+          print('Recorded and validated', patch_rel)
+          PY
+
+      - name: Build Turnip (macos27), NativeAdrenoMetal, apfs_boot_util, absentd, and addon blob
+        working-directory: UniXNU
+        run: |
+          set -x
+          # Mesa's meson header probe misses dlfcn.h with the arm64e macos27 target; disk_cache.h needs it.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/build-turnip-darwin.py')
+          s = p.read_text()
+          old = "'-fstack-protector-strong']"
+          assert old in s
+          p.write_text(s.replace(old, "'-fstack-protector-strong', '-DHAVE_DLFCN_H=1', '-D_DARWIN_C_SOURCE=1']", 1))
+          PY
+          python3 - <<'PY'
+          import importlib.util
+          import json
+          import os
+          from pathlib import Path
+          import plistlib
+          import shutil
+          import subprocess
+          import tempfile
+
+          spec = importlib.util.spec_from_file_location('build_boot_runtime', 'scripts/build-boot-runtime.py')
+          bbr = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(bbr)
+
+          out_dir = Path('build/addon-out').resolve()
+          if out_dir.exists():
+              shutil.rmtree(out_dir)
+          out_dir.mkdir(parents=True)
+
+          plugin = bbr.build_plugin('macos27')
+          base_addon = out_dir / 'gpuaddon-base.bin'
+          env = dict(os.environ, ADRENO_PLUGIN_DIR=str(plugin))
+          subprocess.run(
+              ['python3', 'scripts/make-gpu-addon.py', '--publish', '--no-daemon', '--prefix', 'GPUBundles', str(base_addon)],
+              env=env,
+              check=True,
+          )
+
+          with tempfile.TemporaryDirectory(prefix='addon-work-', dir='build') as td:
+              work = Path(td)
+              shimmed = bbr.build_boot_shims(work, base_addon)
+
+              absent = work / 'absent'
+              bbr.script('absent-service/build.py', absent, 'macos27')
+              with_absent = work / 'addon-absent.bin'
+              bbr.script('addon-add-dir.py', shimmed, with_absent, 'bin', absent / 'bin')
+
+              tmpl = work / 'user-template'
+              tmpl.mkdir()
+              (tmpl / '.skipbuddy').write_bytes(b'\n')
+
+              jobs = work / 'desktop-jobs'
+              jobs.mkdir()
+              command = (
+                  "source='/Library/GPUBundles/Shader Cache.app'; "
+                  '[ -d "$source" ] || source=\'/private/var/ngpu/Applications/Shader Cache.app\'; '
+                  "destination='/Applications/Shader Cache.app'; "
+                  '[ -d "$source" ] || exit 0; /bin/mkdir -p /Applications; '
+                  'if [ -L "$destination" ] || [ ! -e "$destination" ]; then '
+                  '/bin/ln -sfn "$source" "$destination"; fi'
+              )
+              (jobs / 'org.unixnu.shader-cache.install.plist').write_bytes(
+                  plistlib.dumps(
+                      dict(Label='org.unixnu.shader-cache.install', RunAtLoad=True, ProgramArguments=['/bin/sh', '-c', command]),
+                      fmt=plistlib.FMT_XML,
+                  )
+              )
+              (jobs / 'org.unixnu.icon-cache.generation.plist').write_bytes(
+                  plistlib.dumps(bbr.icon_cache_job(), fmt=plistlib.FMT_XML)
+              )
+
+              manual = work / 'desktop-share'
+              manual.mkdir()
+              (manual / 'manual-session').write_text('1\n')
+
+              final_addon = out_dir / 'gpuaddon-macos27.bin'
+              bbr.script(
+                  'addon-add-dir.py',
+                  with_absent,
+                  final_addon,
+                  'Library/User Template/Non_localized',
+                  tmpl,
+                  'Library/LaunchDaemons',
+                  jobs,
+                  'test/share',
+                  manual,
+              )
+              hashes = bbr.addon_hashes(final_addon, work / 'verify')
+
+          (out_dir / 'cdhashes.json').write_text(json.dumps(dict(cdhashes=hashes), indent=2) + '\n')
+          shutil.copy2(plugin / 'trust.json', out_dir / 'trust.json')
+          print('CDHashes:', hashes)
+          print('Output:', sorted(p.name for p in out_dir.iterdir()))
+          PY
+
+      - name: Upload macOS 27.3 GPU addon artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos27-gpu-addon
+          path: |
+            UniXNU/build/addon-out/gpuaddon-macos27.bin
+            UniXNU/build/addon-out/cdhashes.json
+            UniXNU/build/addon-out/trust.json
+          retention-days: 14

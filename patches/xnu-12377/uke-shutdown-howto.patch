@@ -1,0 +1,19 @@
+diff --git a/bsd/kern/kern_shutdown.c b/bsd/kern/kern_shutdown.c
+--- a/bsd/kern/kern_shutdown.c
++++ b/bsd/kern/kern_shutdown.c
+@@ -72,6 +72,7 @@
+ 
+ uint32_t system_inshutdown = 0;
+ uint32_t final_shutdown_stage = 0;
++volatile int uke_shutdown_howto = 0;
+ 
+ #if XNU_TARGET_OS_OSX
+ /* XXX should be in a header file somewhere, but isn't */
+@@ -220,6 +221,7 @@
+ 	/*
+ 	 * Notify the power management root domain that the system will shut down.
+ 	 */
++	uke_shutdown_howto = howto;
+ 	IOSystemShutdownNotification(howto, kIOSystemShutdownNotificationStageProcessExit);
+ 
+ 	if ((howto & RB_QUICK) == RB_QUICK) {

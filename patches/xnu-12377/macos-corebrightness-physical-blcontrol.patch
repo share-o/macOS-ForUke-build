@@ -1,0 +1,34 @@
+--- a/bsd/kern/hvg_sysctl.c
++++ b/bsd/kern/hvg_sysctl.c
+@@ -168,6 +168,31 @@ sysctl_vmm_present(__unused struct sysctl_oid *oidp,
+ #if defined(__arm64__)
+ 	extern int IODTGetDefault(const char *key, void *infoAddr, unsigned int infoSize );
+ 	(void) IODTGetDefault("vmm-present", &vmm_present, sizeof(vmm_present));
++	if (vmm_present) {
++		char procname[17] = {};
++		proc_selfname(procname, sizeof(procname));
++		if (strcmp(procname, "corebrightnessd") == 0 ||
++		    strcmp(procname, "wifip2pd") == 0 ||
++		    strcmp(procname, "sharingd") == 0 ||
++		    strcmp(procname, "rapportd") == 0 ||
++		    strcmp(procname, "airportd") == 0 ||
++		    strcmp(procname, "akd") == 0 ||
++		    strcmp(procname, "adid") == 0 ||
++		    strcmp(procname, "apsd") == 0 ||
++		    strcmp(procname, "fairplayd") == 0 ||
++		    strncmp(procname, "fairplaydeviceid", 16) == 0 ||
++		    strcmp(procname, "appstoreagent") == 0 ||
++		    strcmp(procname, "cloudd") == 0 ||
++		    strcmp(procname, "bird") == 0 ||
++		    strcmp(procname, "accountsd") == 0 ||
++		    strcmp(procname, "appleaccountd") == 0 ||
++		    strcmp(procname, "amsaccountsd") == 0 ||
++		    strcmp(procname, "itunescloudd") == 0 ||
++		    strcmp(procname, "secd") == 0 ||
++		    strncmp(procname, "FeatureAccessAge", 16) == 0) {
++			vmm_present = 0;
++		}
++	}
+ #elif defined(__x86_64__)
+ 	extern boolean_t cpuid_vmm_present(void);
+ 	vmm_present = cpuid_vmm_present();

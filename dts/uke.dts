@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: BSD-3-Clause
+// Xiaomi Pad 7 (uke, SM7675): board memory, CPUs and the hand-off nodes the
+// common ADT generator turns into the Apple device tree. Shared controllers
+// come from the SoC layer. Values follow the validated make-uke-adt.py output
+// and the stock uke vendor_boot device tree.
+/dts-v1/;
+/include/ "sm7675.dtsi"
+
+/ {
+    // The generator prepends the OS identity's compatible (J120AP); these stay
+    // matchable after it.
+    compatible = "xiaomi,uke", "qcom,sm7675";
+    model = "Xiaomi Pad 7";
+    #address-cells = <2>;
+    #size-cells = <2>;
+
+    // Export the WCN6750 Bluetooth radio before launchd evaluates bluetoothd's
+    // device-tree condition. BluetoothProbe fills local-mac-address at runtime.
+    bluetooth {
+        device_type = "bluetooth";
+        compatible = "qcom,wcn6750-bt";
+        unixnu,adt-name = "bluetooth";
+        transport-encoding = <1>;
+        transport-speed = <3000000>;
+        status = "okay";
+    };
+
+    // The high DRAM window the kernel owns: base 0x8C0000000, 5 GiB
+    // (0x8C0000000..0xA0000000). One contiguous range: the ADT hand-off requires it,
+    // and scripts/unixnu/devicetree.py refuses a payload.dram_size that disagrees.
+    // This unit is the 8 GB SKU (MemTotal 7492 MiB); the live /memory reg shows the
+    // fragments 0x880000000+0x2FB00000, 0x8B0000000+0x9F00000 and 0x8BA100000+0x1E00000
+    // besides this run, and the 12 GB reference machine used 0x8C0000000+0x240000000.
+    memory@80000000 {
+        device_type = "memory";
+        // Low 2 GiB DRAM bank (0x80000000-0x100000000), matching UniXNU-sheng so
+        // window-outside-memory-adoption.patch adopts all low-bank outside ranges
+        // discovered by DarwinBoot@59fcf5d while the high-bank window is dynamically
+        // sized at 0x880000000..0xA00000000.
+        reg = <0x00000000 0x80000000 0x00000000 0x80000000>;
+    };
+
+    cpus {
+        #address-cells = <2>;
+        #size-cells = <0>;
+        timebase-frequency = <19200000>;
+        // Eight Kryo cores at Affinity 0..7. The kernel's CPU topology reads
+        // the compatibility string of each node.
+        cpu0: cpu@0 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0>; };
+        cpu1: cpu@100 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x100>; };
+        cpu2: cpu@200 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x200>; };
+        cpu3: cpu@300 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x300>; };
+        cpu4: cpu@400 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x400>; };
+        cpu5: cpu@500 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x500>; };
+        cpu6: cpu@600 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x600>; };
+        cpu7: cpu@700 { device_type = "cpu"; compatible = "arm,cortex-a720"; reg = <0 0x700>; };
+    };
+
+    psci {
+        compatible = "arm,psci-1.0";
+        method = "smc";
+    };
+
+    // The Wi-Fi identity wifid waits for (synced from Allenwdk/UniXNU-uke dts/uke.dts).
+    // com.apple.wifid is a RunAtLoad + KeepAlive job whose launchd cache entry carries
+    //   _LimitLoadToDeviceTree = [wlan, marconi-wifi, centauri-alpha, centauri-alpha-protium]
+    // and that condition is checked against this device tree, which the boot image hands
+    // the kernel. Without a node named wlan, wifid never starts, and everything that lists
+    // wireless interfaces (the network configuration's namer included) waits for it -- which
+    // is the boot stall we have been chasing, and why Settings had no Wi-Fi pane.
+    wlan {
+        compatible = "qcom,wcn7850";
+        unixnu,adt-name = "wlan";
+        status = "okay";
+    };
+};
+
+// AMP/Edge requires an explicit E/P type per core: a missing type becomes SMP and
+// cluster_type_to_pset_type() rejects it during processor_bootstrap(), which is why only CPU0 has ever
+// run on this port. The split is the stock uke one (freq domain 0 / 1 / 2):
+// CPUs 0-2 are the little cluster, 3-7 the big one. Verified against both working references -
+// UniXNU-sheng/dts/sheng.dts:35-42 (macOS) and Allenwdk/UniXNU-uke/dts/uke.dts (iPadOS).
+&cpu0 { unixnu,cluster-type = "E"; };
+&cpu1 { unixnu,cluster-type = "E"; };
+&cpu2 { unixnu,cluster-type = "E"; };
+&cpu3 { unixnu,cluster-type = "P"; };
+&cpu4 { unixnu,cluster-type = "P"; };
+&cpu5 { unixnu,cluster-type = "P"; };
+&cpu6 { unixnu,cluster-type = "P"; };
+&cpu7 { unixnu,cluster-type = "P"; };
