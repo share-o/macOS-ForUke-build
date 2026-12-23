@@ -119,13 +119,25 @@ jobs:
             exit 1
           fi
 
+      # The first-install APFS Data seed (data.dbr). uke-macos_defconfig sets
+      # CONFIG_XNU_OWNER_DATA_MOUNT=y, so `unixnu release` requires --data-ramdisk.
+      # It is built once (make-macos-data-seed.py needs root) and published as a
+      # release asset; a CI data-seed build would need the same macos-26 runner.
+      - name: fetch Data seed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download data-seed-v1 --repo share-o/macOS-ForUke-build --pattern data.dbr --dir . --clobber
+          test -s data.dbr
+          echo "data.dbr: $(wc -c < data.dbr) bytes, $(shasum -a 256 data.dbr | cut -d' ' -f1)"
+
       - name: package
         working-directory: device
         env:
           UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
           GITHUB_TOKEN: ${{ github.token }}
           OS_PROFILE: ${{ inputs.os }}
-        run: scripts/package.sh --os "$OS_PROFILE" --uefi ../uefi-uke
+        run: scripts/package.sh --os "$OS_PROFILE" --uefi ../uefi-uke --data-ramdisk ../data.dbr
 
       - name: images
         uses: actions/upload-artifact@v4
